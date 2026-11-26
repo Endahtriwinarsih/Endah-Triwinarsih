@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistem Absensi Online — PT Nippon Steel Chemical And Material Indonesia (NSCMI Cikarang)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    body { font-family: 'Inter', sans-serif; background-color: #f1f5f9; color: #0f172a; }
+    #map { height: 280px; width: 100%; border-radius: 0.75rem; z-index: 10; }
+    .tab-btn.active { background-color: #0f172a; color: #ffffff; border-color: #0f172a; }
+    .pulse-dot { animation: pulse 2s infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(1.2); }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- HEADER -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-extrabold text-lg tracking-tight shadow-inner">
+          NS
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold tracking-tight leading-tight">
+            PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA
+          </h1>
+          <p class="text-xs text-slate-300 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 pulse-dot"></span>
+            Sistem Absensi GPS (Radius 100m Cikarang) &amp; Auto-NIK
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div class="text-right hidden sm:block">
+          <div id="liveClock" class="text-base font-bold font-mono text-blue-300">--:--:--</div>
+          <div id="liveDate" class="text-xs text-slate-400">Memuat tanggal...</div>
+        </div>
+        <nav class="flex bg-slate-800 p-1 rounded-xl border border-slate-700">
+          <button onclick="switchTab('absen')" id="nav-absen" class="tab-btn active px-3 py-1.5 rounded-lg text-xs font-semibold transition">
+            Absen Karyawan
+          </button>
+          <button onclick="switchTab('riwayat')" id="nav-riwayat" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+            Riwayat (<span id="logCountBadge">0</span>)
+          </button>
+          <button onclick="switchTab('master')" id="nav-master" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+            Master Karyawan (<span id="empCountBadge">292</span>)
+          </button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+
+    <!-- ==================== TAB 1: ABSEN KARYAWAN ==================== -->
+    <section id="tab-absen" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- KOLOM KIRI: INPUT NIK & PROFIL OTOMATIS -->
+      <div class="lg:col-span-5 space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-extrabold">1</span>
+              Identifikasi Karyawan (Input NIK)
+            </h2>
+            <button onclick="toggleQrScanner()" id="btnToggleScan" class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg transition flex items-center gap-1">
+              <span>📷</span> Scan Barcode/QR
+            </button>
+          </div>
+
+          <!-- QR SCANNER BOX (OPSIONAL) -->
+          <div id="qrScannerBox" class="hidden mb-4 bg-slate-900 rounded-xl p-3 text-white">
+            <div class="flex justify-between items-center mb-2">
+              <span class="text-xs font-medium text-slate-300">Arahkan Barcode/QR ID Card ke kamera</span>
+              <button onclick="stopQrScanner()" class="text-xs text-rose-400 hover:text-rose-300 font-semibold">Tutup</button>
+            </div>
+            <video id="qrVideo" class="w-full h-44 object-cover rounded-lg bg-black" playsinline></video>
+            <canvas id="qrCanvas" class="hidden"></canvas>
+          </div>
+
+          <!-- INPUT NIK AUTO-CONNECT -->
+          <div class="relative">
+            <label for="nikInput" class="block text-xs font-semibold text-slate-600 mb-1.5">
+              Ketik NIK / Employee ID (Otomatis Terhubung ke Database)
+            </label>
+            <div class="flex gap-2">
+              <input
+                type="text"
+                id="nikInput"
+                list="nikSuggestions"
+                placeholder="Contoh: 304661, 104003, 504128, TAD 0118..."
+                autocomplete="off"
+                class="w-full px-4 py-3 text-base font-bold uppercase tracking-wide border-2 border-slate-300 rounded-xl focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 outline-none transition"
+              />
+              <button onclick="clearNikInput()" title="Reset NIK" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-semibold text-sm transition">
+                ✕
+              </button>
+            </div>
+            <datalist id="nikSuggestions"></datalist>
+            <p id="nikLookupHint" class="text-xs text-slate-500 mt-1.5">
+              Ketik NIK Anda — profil, departemen, dan jadwal shift akan muncul otomatis.
+            </p>
+          </div>
+
+          <!-- KARTU PROFIL OTOMATIS -->
+          <div id="employeeProfileCard" class="hidden mt-4 rounded-xl border-2 border-blue-200 bg-gradient-to-br from-blue-50/80 to-indigo-50/60 p-4 transition-all">
+            <div class="flex items-start justify-between gap-2 border-b border-blue-200/70 pb-3">
+              <div>
+                <span id="profNikBadge" class="inline-block px-2.5 py-0.5 bg-blue-600 text-white text-xs font-bold rounded-md mb-1">
+                  NIK: -
+                </span>
+                <h3 id="profName" class="text-lg font-extrabold text-slate-900 leading-snug">-</h3>
+                <p id="profPos" class="text-xs font-medium text-slate-600">-</p>
+              </div>
+              <span id="profShiftBadge" class="px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap">
+                NON SHIFT
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 pt-3 text-xs">
+              <div class="bg-white/80 rounded-lg p-2.5 border border-blue-100">
+                <span class="text-slate-400 block">Departemen / Section</span>
+                <strong id="profDept" class="text-slate-800 font-bold text-xs block mt-0.5">-</strong>
+              </div>
+              <div class="bg-white/80 rounded-lg p-2.5 border border-blue-100">
+                <span class="text-slate-400 block">Jadwal Kerja Shift</span>
+                <strong id="profSchedule" class="text-blue-700 font-extrabold text-xs block mt-0.5">07:30 - 16:30</strong>
+              </div>
+              <div class="col-span-2 bg-white/80 rounded-lg p-2.5 border border-blue-100">
+                <span class="text-slate-400 block">Perusahaan / Penempatan</span>
+                <strong id="profBranch" class="text-slate-700 font-semibold text-xs block mt-0.5">-</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- PILIH JENIS ABSENSI & OVERRIDE SHIFT (OPSIONAL) -->
+          <div class="mt-4 pt-4 border-t border-slate-100 space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="setAttendanceType('IN')" id="btnTypeIn" class="py-2.5 px-3 rounded-xl font-bold text-xs border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition">
+                🟢 ABSEN MASUK (CHECK IN)
+              </button>
+              <button type="button" onclick="setAttendanceType('OUT')" id="btnTypeOut" class="py-2.5 px-3 rounded-xl font-bold text-xs border-2 border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+                🟠 ABSEN PULANG (CHECK OUT)
+              </button>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">
+                Sesuaikan Shift Hari Ini (Jika Tukar Shift / Lembur)
+              </label>
+              <select id="shiftOverrideSelect" onchange="updateDisplayedSchedule()" class="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:border-blue-600 outline-none">
+                <option value="AUTO">Otomatis Sesuai Master NIK</option>
+                <option value="NON SHIFT|07:30|16:30">NON SHIFT (07:30 - 16:30)</option>
+                <option value="SHIFT 1|07:30|16:30">SHIFT 1 (07:30 - 16:30)</option>
+                <option value="SHIFT 2|19:30|04:30">SHIFT 2 (19:30 - 04:30)</option>
+                <option value="SHIFT PAGI|07:00|19:00">SHIFT PAGI SECURITY (07:00 - 19:00)</option>
+                <option value="SHIFT MALAM|19:00|07:00">SHIFT MALAM SECURITY (19:00 - 07:00)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KOLOM TENGAH: VERIFIKASI GPS RADIUS 100M NSCMI CIKARANG -->
+      <div class="lg:col-span-4 space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-extrabold">2</span>
+              Lokasi GPS (Radius 100m)
+            </h2>
+            <button onclick="refreshGPS()" class="text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-1.5 rounded-lg transition">
+              🔄 Perbarui GPS
+            </button>
+          </div>
+
+          <div id="map" class="border border-slate-200 shadow-inner mb-3"></div>
+
+          <div id="gpsStatusBanner" class="p-3 rounded-xl border bg-amber-50 border-amber-200 text-amber-800 text-xs space-y-1">
+            <div class="font-bold flex items-center justify-between">
+              <span id="gpsStatusTitle">⏳ Mendeteksi koordinat GPS...</span>
+              <span id="gpsDistanceBadge" class="px-2 py-0.5 rounded bg-white/80 font-mono font-bold">- m</span>
+            </div>
+            <p id="gpsCoordsText" class="text-[11px] opacity-90">
+              Titik Pusat: PT NSCMI Cikarang (-6.305420, 107.152680) • Batas: 100m
+            </p>
+          </div>
+
+          <!-- MODE SIMULASI GPS JIKA DIUJI DARI LUAR PABRIK / PC -->
+          <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+            <label class="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <input type="checkbox" id="chkSimulateGps" onchange="toggleSimulateGps()" class="rounded text-blue-600 focus:ring-blue-500">
+              <span>Mode Uji Coba Lokasi Pabrik (Simulasi 15m)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- KOLOM KANAN: KAMERA SELFIE & SUBMIT -->
+      <div class="lg:col-span-3 space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-extrabold">3</span>
+                Foto Bukti Hadir
+              </h2>
+              <button onclick="startSelfieCamera()" class="text-xs font-semibold text-slate-600 hover:text-blue-600">
+                Aktifkan Kamera
+              </button>
+            </div>
+
+            <div class="relative rounded-xl overflow-hidden bg-slate-900 aspect-[4/3] border border-slate-300 flex items-center justify-center">
+              <video id="selfieVideo" class="w-full h-full object-cover scale-x-[-1]" autoplay playsinline muted></video>
+              <canvas id="selfieCanvas" class="hidden"></canvas>
+              <img id="selfiePreview" class="hidden w-full h-full object-cover" alt="Preview Foto Absensi" />
+              <div id="cameraPlaceholder" class="text-center p-4 text-slate-400 text-xs">
+                <div class="text-2xl mb-1">📸</div>
+                Kamera sedang disiapkan...
+              </div>
+            </div>
+
+            <div class="mt-3 flex gap-2">
+              <button type="button" onclick="captureSelfie()" id="btnCapture" class="flex-1 py-2 px-3 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition">
+                📸 Ambil Foto
+              </button>
+              <button type="button" onclick="retakeSelfie()" id="btnRetake" class="hidden py-2 px-3 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold rounded-xl transition">
+                Ulangi
+              </button>
+            </div>
+          </div>
+
+          <div class="mt-5 pt-4 border-t border-slate-200">
+            <button
+              type="button"
+              onclick="submitAttendance()"
+              id="btnSubmitAbsen"
+              class="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-extrabold text-sm rounded-xl shadow-md transition flex items-center justify-center gap-2"
+            >
+              <span>✅ SIMPAN ABSENSI SEKARANG</span>
+            </button>
+            <p id="submitFeedback" class="text-xs text-center mt-2 font-medium text-slate-500">
+              Pastikan NIK valid, GPS &le; 100m, dan foto sudah diambil.
+            </p>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ==================== TAB 2: RIWAYAT ABSENSI ==================== -->
+    <section id="tab-riwayat" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Log Riwayat Absensi Karyawan</h2>
+            <p class="text-xs text-slate-500">Terekam lengkap dengan NIK, Shift, Status Ketepatan Waktu, Jarak GPS, dan Foto Bukti.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input type="text" id="filterLogInput" onkeyup="renderLogs()" placeholder="Cari NIK / Nama / Shift..." class="px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:border-blue-600" />
+            <button onclick="exportLogsCSV()" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition">
+              📥 Export Excel/CSV
+            </button>
+            <button onclick="clearAllLogs()" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-xl transition">
+              Hapus Log
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                <th class="p-3 font-bold">Waktu</th>
+                <th class="p-3 font-bold">NIK</th>
+                <th class="p-3 font-bold">Nama Lengkap</th>
+                <th class="p-3 font-bold">Departemen</th>
+                <th class="p-3 font-bold">Shift &amp; Jadwal</th>
+                <th class="p-3 font-bold">Tipe</th>
+                <th class="p-3 font-bold">Status</th>
+                <th class="p-3 font-bold">Jarak GPS</th>
+                <th class="p-3 font-bold">Foto</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: MASTER KARYAWAN (292 DATA) ==================== -->
+    <section id="tab-master" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Database Master Karyawan NSCMI Cikarang</h2>
+            <p class="text-xs text-slate-500">Terhubung otomatis saat karyawan mengetikkan NIK. Anda juga dapat mengunggah CSV pembaruan.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="searchMasterInput" onkeyup="renderMasterTable()" placeholder="Cari NIK, Nama, Dept, Shift..." class="px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:border-blue-600" />
+            <label class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl cursor-pointer transition">
+              📤 Upload CSV Baru
+              <input type="file" id="csvUploadInput" accept=".csv" onchange="handleCsvUpload(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto max-h-[540px]">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200">
+              <tr>
+                <th class="p-3 font-bold">NIK / Employee ID</th>
+                <th class="p-3 font-bold">Nama Lengkap</th>
+                <th class="p-3 font-bold">Departemen</th>
+                <th class="p-3 font-bold">Jabatan</th>
+                <th class="p-3 font-bold">Shift Default</th>
+                <th class="p-3 font-bold">Jam Kerja</th>
+                <th class="p-3 font-bold">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="masterTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. KONFIGURASI LOKASI PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA
+    //    Jl. Tekno Raya No.3 Blk E3 A&B, Kawasan Industri Jababeka III Cikarang
+    // =========================================================================
+    const OFFICE_CONFIG = {
+      name: "PT Nippon Steel Chemical And Material Indonesia (Cikarang)",
+      lat: -6.305420,
+      lng: 107.152680,
+      radiusMeters: 100
+    };
+
+    // =========================================================================
+    // 2. DATABASE 292 KARYAWAN DARI FILE EXCEL EXPORT ATTENDANCE
+    //    Format: [NIK, Nama, Shift, JamMasuk, JamPulang, Departemen, Jabatan, Branch]
+    // =========================================================================
+    const RAW_EMPLOYEES = [
+      ["101005","TARO KONO","NON SHIFT","07:30","16:30","GENERAL FACTORY","PRODUCTION ADVISOR","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["101007","MITSURU KANNO","NON SHIFT","07:30","16:30","DIRECTOR","PRESIDEN DIREKTUR","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["101008","TAKUYA AKABANE","NON SHIFT","07:30","16:30","GENERAL FACTORY","General Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["104001","KYKY ZOHANDHY","NON SHIFT","07:30","16:30","SALES","General Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["104003","YAYAN HERYANA","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["104004","B. EDY SUGIHARTO","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204009","RANI HIKMAT","NON SHIFT","07:30","16:30","PRODUCTION ADMIN","Senior Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204044","DINE RANETTE RAHMARIANTI","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","Senior Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204279","VASCALYA SIRINGO RINGO","NON SHIFT","07:30","16:30","QA/QC INDIRECT","Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204648","RAMANDA","NON SHIFT","07:30","16:30","PURCHASING","Asst. Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204660","RETNO PUSPOSARI","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Senior Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204666","NURMAEDI","NON SHIFT","07:30","16:30","IT","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204677","DANI NUGRAHA","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204702","MUHAMAD JULIAN IBRAHIM","NON SHIFT","07:30","16:30","PRODUCTION ADMIN","Asst. Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204737","ACHMAD ANUGERAH ANGGORO PUTRO","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["204738","R PRATOMO ADI NUGROHO","NON SHIFT","07:30","16:30","MAINTENANCE","Asst. Manager","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["304010","CATUR ANDRIANTO","NON SHIFT","07:30","16:30","MAINTENANCE","Senior Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["304075","DIAS AGUNG KARUNIAWATI","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","Senior Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["304315","BAYU SETYO WIBOWO","NON SHIFT","07:30","16:30","MAINTENANCE","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["304646","NAFILA DEWI","NON SHIFT","07:30","16:30","PRODUCTION ADMIN","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["304661","ENDAH TRIWINARSIH","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["304680","APRILIA DYAH ARUM KUSUMANINGTYAS","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404003","KIKI VERONICA","NON SHIFT","07:30","16:30","QA/QC INDIRECT","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404499","EKA FEBRIYANTI","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404503","ARIF RAHMAN","NON SHIFT","07:30","16:30","IT","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404514","KAREN KARTIKA PUTRI","NON SHIFT","07:30","16:30","SALES","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404523","CYNTHIA CAHYANI","NON SHIFT","07:30","16:30","WAREHOUSE","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404524","NURMAULIA SUKMA RIYANTI","NON SHIFT","07:30","16:30","PRODUCTION ADMIN","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404526","DINAH RAHMASARI PRATIWI","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404554","YULIA","NON SHIFT","07:30","16:30","QA/QC INDIRECT","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404560","HANIIFAH FILSA KHOIRUNNISAA","NON SHIFT","07:30","16:30","PURCHASING","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404581","WAWAN HIDAYAT","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404586","KARTIKA MEISALINA","NON SHIFT","07:30","16:30","SALES","Supervisor","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404596","FACHROROZY SATRIA NUGRAHA","NON SHIFT","07:30","16:30","PRODUCTION ADMIN","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404636","NENDEN NURAMALIA","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404662","FITRI NUR LAILI","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404663","DINDA AULIA LESTIAWATI","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404664","NADA AISYAH","NON SHIFT","07:30","16:30","HRGA,HSE & LC","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404665","HERMISA WILAN PUTRI","NON SHIFT","07:30","16:30","PURCHASING","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404667","SRI HARYANI","NON SHIFT","07:30","16:30","HRGA,HSE & LC","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404671","NUR AZIZAH KURNIASARI","NON SHIFT","07:30","16:30","MAINTENANCE","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404673","ISMI LENIA","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404678","BERNARD KIAN YUNIANTORO","NON SHIFT","07:30","16:30","PURCHASING","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404679","LEXIAN SWASTIRATU INGGARA TUNGGA","NON SHIFT","07:30","16:30","SALES","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404681","OSAMA MUHAMMAD FIKRI","NON SHIFT","07:30","16:30","HRGA,HSE & LC","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404682","AGFA AL-LATIEF HADI PUTRA","NON SHIFT","07:30","16:30","HRGA,HSE & LC","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404693","FATIMAH AZ ZAHRA PUTRI","NON SHIFT","07:30","16:30","HRGA,HSE & LC","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["404733","BERLIANA MEIVITA PUTRI FATIKHAH","NON SHIFT","07:30","16:30","HRGA,HSE & LC","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504005","FAJARLITA WATI","NON SHIFT","07:30","16:30","PIPE CUTTING","Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504015","NUNUNG NURJANAH","NON SHIFT","07:30","16:30","COREWINDING","Foreman","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504032","JARWI MURTINI NINGTYAS","NON SHIFT","07:30","16:30","PREATRETMENT","Foreman","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504041","SITI ROKHANAH","NON SHIFT","07:30","16:30","ANTI FLOW","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504122","AMIN","NON SHIFT","07:30","16:30","QA/QC INDIRECT","Foreman","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504128","ELYA YUNIARTI","SHIFT 2","19:30","04:30","COREWINDING","Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504139","NUR FUJI SETTIANINGSIH","SHIFT 1","07:30","16:30","HEATREATMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504182","MUHAMMAD SUPRAYOGI","NON SHIFT","07:30","16:30","WAREHOUSE","Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504211","LAELATUL IZZAH","NON SHIFT","07:30","16:30","QA/QC DIRECT","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504224","FITRI ASTUTI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504230","IRMAYANTI DWI YULIANTO","SHIFT 1","07:30","16:30","COREWINDING","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504248","SILFIANA HESTININGSIH","SHIFT 2","19:30","04:30","QA/QC DIRECT","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504264","DENI RAHMAT","NON SHIFT","07:30","16:30","WAREHOUSE","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504266","PITRIYA WULANDARI","SHIFT 2","19:30","04:30","COREWINDING","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504267","SEMILIA KARTIKA PUTRI","NON SHIFT","07:30","16:30","QA/QC DIRECT","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504271","KHUSNUL KHOTIMAH ISNAINI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504288","MYA KURNIA ADELA","SHIFT 2","19:30","04:30","QA/QC DIRECT","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504385","TRI SULISTIONO","SHIFT 2","19:30","04:30","MAINTENANCE","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504416","YULI SUSANTI","SHIFT 1","07:30","16:30","PIPE CUTTING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504444","NUR'AINUN","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504450","NINA MARLIANA","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504461","DEVI APRIYANTI","NON SHIFT","07:30","16:30","FINANCE, ACCOUNTING & TAX","Sr Staff","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504466","VIARA RISKI","SHIFT 1","07:30","16:30","COREWINDING","Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504472","MELDA NOVITA SARI","SHIFT 2","19:30","04:30","HEATREATMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504473","DEWI AMINAH","SHIFT 1","07:30","16:30","QA/QC DIRECT","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504475","HANA SUCI FITRIANI","SHIFT 2","19:30","04:30","PIPE CUTTING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504476","CICI CAHYATI","SHIFT 2","19:30","04:30","HEATREATMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504478","JULIANA WIDIYANINGTYAS","SHIFT 2","19:30","04:30","PREATRETMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504479","YENI SELVIYANI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504480","DINO AFRILIAN","SHIFT 1","07:30","16:30","MAINTENANCE","Asst. Leader","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504507","INTAN PUSPITA SARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504509","SOFIA KELANI","NON SHIFT","07:30","16:30","WAREHOUSE","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504534","MIFTA AYU NURJANAH","SHIFT 1","07:30","16:30","PIPE CUTTING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504536","SERLYN MARSELINA","NON SHIFT","07:30","16:30","QA/QC INDIRECT","STAFF","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504588","NURISYA SRI LESTARI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504595","RAKA BYANTORO","NON SHIFT","07:30","16:30","WAREHOUSE","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504616","KARTIKA SARI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504617","ASRI PUHACI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504618","SITI MASITHOH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504619","SANTI FITRIANI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504625","SITI ROMILAH MULYATI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504627","INDRI WAHYUNI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504628","INTAN TRI PURWANINGSIH","SHIFT 1","07:30","16:30","PREATRETMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504633","RISMA","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504634","PIPIN NUR AFIPAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504638","WIDIYAWATI","SHIFT 1","07:30","16:30","ANTI FLOW","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504643","ASTRIA ALIFAH KUSUMAH","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504644","GALUH YULIANA PARAMITHA","SHIFT 1","07:30","16:30","HEATREATMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504649","FUZIA TRI KUSUMAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504650","LILA GRESI MONIKA","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504652","IKA FIANI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504653","ZAHRA KANIA NAILA","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504655","ANGGUN NURMALASARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504658","WULAN AYU YUSTIYA","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504659","RICKI SUBADIO","SHIFT 2","19:30","04:30","MAINTENANCE","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504674","LUTFI FAHREZA","NON SHIFT","07:30","16:30","WAREHOUSE","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504682","INDAH PERMATA KOSASIH","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504683","MAHMUD HIDAYATULLOH","SHIFT 1","07:30","16:30","MAINTENANCE","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504689","SUSANTI AMELIA","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504690","NURUL AWALIYAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504692","DELA DEFITA SARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504695","RESTIANA PUSPITASARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504697","MAEMUNAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504698","RENI WIDYA SARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504699","MILA NURMELISA","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504700","JENI RAUDATUL ZANNAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504703","LIDIA GUSTIN","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504704","CHOIRUN NISSA","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504705","DESRI NOVIANTARI","SHIFT 1","07:30","16:30","PIPE CUTTING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504706","YULIANTI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504707","AYU SAVIRA","SHIFT 2","19:30","04:30","PIPE CUTTING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504708","SITI AISYAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504709","DESI WULANDARI","SHIFT 2","19:30","04:30","HEATREATMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504711","ISMI SALASATUN NA'IMAH","SHIFT 1","07:30","16:30","HEATREATMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504712","ANGGRAINI NINA AGUSTIN","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504713","DIFANILA CAHYANI","SHIFT 2","19:30","04:30","ANTI FLOW","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504714","AMELIA SAPUTRI","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504715","RAHMAH SUSANTI","SHIFT 2","19:30","04:30","PREATRETMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504716","SHAFANA NURUL AZMI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504717","FEBY TRIANDA","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504718","DESI ITA SARI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504719","RISMA RAMDANI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504720","FANI FADILAH","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504721","DEVITA CHIARA LESTARI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504722","FITRI NURFAIZAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504723","NURLINA SAPARIAH","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504724","AULIA DEWI YANTI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504725","DELIA KRISTIANA","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504726","SILVIA MARCELINA","SHIFT 1","07:30","16:30","PREATRETMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504727","WENI OKTAFIA","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504728","ENDANG DWI SETYANI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504729","NUR KAMILIA","SHIFT 2","19:30","04:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504730","DARYONO","NON SHIFT","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504731","ROSMITA MAYASARI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504732","NURITA AZIZAH","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504733","INTAN RHAMADHANI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504734","PURWATI","SHIFT 1","07:30","16:30","COREWINDING","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504735","HARDIYANTI CHANDRA LISDYANINGSIH","SHIFT 2","19:30","04:30","PREATRETMENT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["504736","WAHYUDIN","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["ADMIN LPK 01","ADMIN KREASI HEXA INDONESIA","NON SHIFT","07:30","16:30","LPK","ADIN LPK","LPK KREASI HEXA INDONESIA"],
+      ["ADMIN LPK 02","ADMIN FORESIGHT GLOBAL","NON SHIFT","07:30","16:30","LPK","ADIN LPK","LPK FORESIGHT GLOBAL"],
+      ["ISS 001","ALDO MARENSYAH","NON SHIFT","07:30","16:30","SECURITY","SECURITY","SECURITY"],
+      ["ISS 002","DEWI NAIDAH","NON SHIFT","07:30","16:30","SECURITY","SECURITY","SECURITY"],
+      ["ISS 003","DEVI LESTARI","NON SHIFT","07:30","16:30","SECURITY","SECURITY","SECURITY"],
+      ["ISS 004","ANDRI PRISTIA","NON SHIFT","07:30","16:30","SECURITY","SECURITY","SECURITY"],
+      ["ISS 005","Egi Suhendra","NON SHIFT","07:30","16:30","SECURITY","SECURITY","SECURITY"],
+      ["ISS 006","HAKIM RAMADAN","NON SHIFT","07:30","16:30","SECURITY","SECURITY","SECURITY"],
+      ["J1008","PRIYONO","NON SHIFT","07:30","16:30","DRIVER","DRIVER","OUTSOURCHING - DRIVER NSCMJ"],
+      ["J1096","LUTFI SABAN SABAN","NON SHIFT","07:30","16:30","DRIVER","DRIVER","OUTSOURCHING - DRIVER NSCMJ"],
+      ["J1754","EDI ARIFIN","NON SHIFT","07:30","16:30","DRIVER","DRIVER","OUTSOURCHING - DRIVER NSCMJ"],
+      ["J2315","DIDIT KURNIADI FAJRIN","NON SHIFT","07:30","16:30","DRIVER","DRIVER","OUTSOURCHING - DRIVER NSCMJ"],
+      ["J2316","SARJITO TARTO HANDOYO","NON SHIFT","07:30","16:30","DRIVER","DRIVER","OUTSOURCHING - DRIVER NSCMJ"],
+      ["J2317","WIDI ODIE HARTANTO","NON SHIFT","07:30","16:30","DRIVER","DRIVER","OUTSOURCHING - DRIVER NSCMJ"],
+      ["NSCMJ 747","AMALIYATUL MUKHAROMAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 750","SIPA SILVIAULIA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 755","MUHAMAD RAGA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 760","RAYHANA PUTRI ROUP","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 764","ANITA KURNIA","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 765","LINA NUR AZIZA","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 767","NAELATUL MUKARROMAH","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 768","NOVI WULANDARI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 770","TANTRI INGKAYANA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 771","NUR CHOFIFAH","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 772","NABILA ZAKYA AL AFIFAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 773","NAUFAL NURFAUZAN BAQIR SALIM","NON SHIFT","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 775","AMAR DINA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 776","OKTAFIA DWI TRIANA","SHIFT 1","07:30","16:30","PREATRETMENT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 777","MEY MEY HALIMAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 778","LIDIA SEPTIANI","SHIFT 1","07:30","16:30","HEATREATMENT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 780","MONICA NAJWA RENATA","NON SHIFT","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 781","HASNA HAIFA PRAMESTY","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 782","INDAH WAHYUNINGSIH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 783","SUCI INDAH LIBRA SARI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 784","WANDA VALANTINA PUTRI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 785","FIKA NURAINI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 786","AINUL FAIZAH","NON SHIFT","07:30","16:30","ANTI FLOW","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 787","RINDAR ROHANIA NINGRUM","NON SHIFT","07:30","16:30","QA/QC DIRECT","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 788","MOZA ZIARA","NON SHIFT","07:30","16:30","QA/QC DIRECT","Operator","LPK FORESIGHT GLOBAL"],
+      ["NSCMJ 789","OLIVIA AGUSTIANI SALSABILA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 790","RATU NURSYAINA AZHURA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 791","KURNIASIH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["NSCMJ 794","TIARANINGSIH","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["NSCMJ 795","SUKMAWATI ASRI LESTARI","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["NSCMJ-2401004","GUNTUR ARIYADI WIBOWO","NON SHIFT","07:30","16:30","CLEANING SERVICE","CLEANING SERVICE","OUTSOURCHING - CLEANING & SECURITY"],
+      ["NSCMJ-2407007","ARIF RIFKI","NON SHIFT","07:30","16:30","CLEANING SERVICE","CLEANING SERVICE","OUTSOURCHING - CLEANING & SECURITY"],
+      ["NSCMJ-2409008","ARI DWI SETYANA","NON SHIFT","07:30","16:30","CLEANING SERVICE","CLEANING SERVICE","OUTSOURCHING - CLEANING & SECURITY"],
+      ["NSCMJ-2409009","BAGUS TRI DEA PUTRA","NON SHIFT","07:30","16:30","CLEANING SERVICE","CLEANING SERVICE","OUTSOURCHING - CLEANING & SECURITY"],
+      ["NSCMJ2606011","WARSIH KURNIASIH","NON SHIFT","07:30","16:30","CLEANING SERVICE","CLEANING SERVICE","OUTSOURCHING - CLEANING & SECURITY"],
+      ["NSCMJ2608012","RUSTAM EFENDI","NON SHIFT","07:30","16:30","DRIVER","DRIVER","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["NSCMJ2609013","RISMA DIYANTI","NON SHIFT","07:30","16:30","CLEANING SERVICE","CLEANING SERVICE","OUTSOURCHING - CLEANING & SECURITY"],
+      ["PKL 001","EDGAR ELNINO KATULISTIWA","NON SHIFT","07:30","16:30","PKL","ADMIN PKL","MAGANG HUB"],
+      ["PKL 002","SYAFA MILVIA PUTRI","NON SHIFT","07:30","16:30","PKL","ADMIN PKL","MAGANG HUB"],
+      ["REC001","INDAH SILVIA","NON SHIFT","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["REC005","RISTA OKTAVIA PRATIWI","NON SHIFT","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["REC006","SASKIA RAMADHANI LISTYADHARMA PUTRI","NON SHIFT","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["REC007","THERESIA ELIZABET MANUELA SITANGGANG","NON SHIFT","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["REC009","MUTIARA ELSA YULIYANTI","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC010","RENA","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC011","NINDY WAHYUNI","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC012","ALFIENA","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC013","PUTRI MALLINDA FAUZIAH","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC014","INTAN NURUL SAFITRI","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC015","ARYATI INDAH LESTARI","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC016","ANDHIKA KURNIAWAN","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC017","DZAKI HILAL IFTIHAL","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC018","SALMAN ARDIANSYAH","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["REC019","IWAN FEBRIANSYA","NON SHIFT","07:30","16:30","-","-","PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA"],
+      ["SC 6462010125","WAHYU","SHIFT PAGI","07:00","19:00","SECURITY","SECURITY","SECURITY"],
+      ["SC 6463010125","DASIM","SHIFT PAGI","07:00","19:00","SECURITY","SECURITY","SECURITY"],
+      ["TAD 0166","SHEILA MAYOFA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0085","SITI NURHIKMAH","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0086","TIRA DINDA SARI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0087","ANISA NAFSI WAKHIDAH","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0088","NATANIA INDAH PUSPAWATI","NON SHIFT","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0089","MARGARETHA FUTRI IRWAN","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0091","ERSA RAHAYU","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0092","SHEVA SEPHIAWATY ADRIANSYAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0093","ISTI MUKAROMAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0094","ALYA NABILA PUTRI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0095","DIAN FITRI ANGRAENI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0097","GYNA LESTARI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0099","TIA MUTIARA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0103","DELA ZAKILA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0104","ELA NABILA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0105","DIAN PRAMESWARI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0108","ALIYYA RAHMAWATI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0111","NUR LAELI AENUN NISA","NON SHIFT","07:30","16:30","PPIC, WH, EXIM","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0112","JUNIASIH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0113","LAURA SEPTI ANDRIANI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0114","ANNATATYA PUTRI B SATRIANI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0115","RETNO PINASTI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0117","WIWIN WIDIAWATI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0118","ADELIA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0119","AZKA KAMALIA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0120","DIVA OKTAVIANI SIREGAR","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0122","RENITA FIANA PRADITASARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0123","LASRI AVOY SIHOMBING","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0124","NOVELIA CAHYA RAMADHANI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0125","DHEA RAHMA DJUWITA","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0126","KHOPIPAH HUMAIROH","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0127","SANTI NUR HANIFAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0128","LUTFIAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0129","MECCA MAHARANI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0130","SELVIA ZELIKA PUTRI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0131","ADELIA NURAINI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0132","DODO SARGANI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0133","DELA PUSPITA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0134","ROMLAH TULSAHADAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0135","DEWI SRI ANGRAINI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0136","LULU MARITO","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0137","SHABRINA BALQIS AWALIYAH","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0138","PUTRI JUNIATI","SHIFT 1","07:30","16:30","ANTI FLOW","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0139","AMELIA DWI DAMAYANTI","SHIFT 2","19:30","04:30","ANTI FLOW","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0140","ZAHRA SIFANA RIZKY","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0141","ANNUR TAPI TAPI","SHIFT 2","19:30","04:30","PIPE CUTTING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0142","BEYTRIN AGUSTINA SILITONGA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0143","SEPTIANI EKA PUTRI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0144","MAYSYIFA HANUM REFALINA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0145","JUNITA DWIYANTI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0146","IRENA SEPTIA AMANDA","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0147","ANISA NURHAMIDAH","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0148","ANISA SALIS SABILA","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0149","SABRINA KURNIA ASTUTI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0150","RANI AINUR LISNA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0151","SEFY ANGGITA PINUJI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0152","BUNGA LESTARI PRIMELANI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0153","AYU DINA HANIFAH","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0154","MAZIDATIN NI'MAH","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0155","OKTRIANA BR TARIGAN","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0156","JESIKA DEVARISTA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0157","DELA FITRIANA","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0158","INA FASMAUNI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0159","SITI NUROH","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0161","SISCHYLIA NAPITUPULU","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0162","RETHA ROSYTASARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0163","RATU SINTA CAHYANI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0164","NINING KOMALASARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0165","FRISCHA AULIA PRADINI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0167","WULAN NURAFIANI","SHIFT 1","07:30","16:30","QA/QC DIRECT","Operator","LPK FORESIGHT GLOBAL"],
+      ["TAD 0168","FIOLA ARMA ANANDA","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0169","IKA AYU LESTARI","SHIFT 2","19:30","04:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0170","FITRI RAHMAWATI","SHIFT 1","07:30","16:30","COREWINDING","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0171","SILVI AULIA UMAIROH","SHIFT 2","19:30","04:30","HEATREATMENT","Operator","LPK KREASI HEXA INDONESIA"],
+      ["TAD 0172","TRIA PUTRIANI","SHIFT 2","19:30","04:30","QA/QC DIRECT","Operator","LPK FORESIGHT GLOBAL"]
+    ];
+
+    // State Aplikasi
+    let employees = [];
+    let selectedEmployee = null;
+    let attendanceType = 'IN';
+    let currentLat = null;
+    let currentLng = null;
+    let currentDistance = null;
+    let capturedPhotoDataUrl = null;
+    let logs = [];
+    let map, userMarker, officeCircle;
+    let qrStream = null;
+    let selfieStream = null;
+
+    // =========================================================================
+    // 3. INISIALISASI DATA & UI
+    // =========================================================================
+    function initApp() {
+      const savedEmp = localStorage.getItem('nscmi_employees_v2');
+      if (savedEmp) {
+        employees = JSON.parse(savedEmp);
+      } else {
+        employees = RAW_EMPLOYEES.map(r => ({
+          nik: r[0].trim(),
+          name: r[1].trim(),
+          shift: r[2].trim(),
+          schedIn: r[3].trim(),
+          schedOut: r[4].trim(),
+          dept: r[5].trim(),
+          pos: r[6].trim(),
+          branch: r[7].trim()
+        }));
+        localStorage.setItem('nscmi_employees_v2', JSON.stringify(employees));
+      }
+
+      const savedLogs = localStorage.getItem('nscmi_attendance_logs_v2');
+      if (savedLogs) logs = JSON.parse(savedLogs);
+
+      populateDatalist();
+      updateBadges();
+      startClock();
+      initMap();
+      refreshGPS();
+      startSelfieCamera();
+      renderLogs();
+      renderMasterTable();
+
+      // Event listener otomatis saat karyawan mengetikkan NIK
+      const nikInput = document.getElementById('nikInput');
+      nikInput.addEventListener('input', handleNikAutoLookup);
+      nikInput.addEventListener('change', handleNikAutoLookup);
+    }
+
+    function populateDatalist() {
+      const dl = document.getElementById('nikSuggestions');
+      dl.innerHTML = employees.map(e => `<option value="${e.nik}">${e.name} — ${e.dept} (${e.shift})</option>`).join('');
+    }
+
+    function updateBadges() {
+      document.getElementById('empCountBadge').textContent = employees.length;
+      document.getElementById('logCountBadge').textContent = logs.length;
+    }
+
+    function startClock() {
+      const update = () => {
+        const now = new Date();
+        document.getElementById('liveClock').textContent = now.toLocaleTimeString('id-ID', { hour12: false });
+        document.getElementById('liveDate').textContent = now.toLocaleDateString('id-ID', {
+          weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+        });
+      };
+      update();
+      setInterval(update, 1000);
+    }
+
+    // =========================================================================
+    // 4. AUTO-LOOKUP NIK -> OTOMATIS TERHUBUNG KE PROFIL & SHIFT
+    // =========================================================================
+    function normalizeNik(str) {
+      return (str || '').toString().toUpperCase().replace(/\s+/g, ' ').trim();
+    }
+
+    function handleNikAutoLookup() {
+      const rawVal = document.getElementById('nikInput').value;
+      const query = normalizeNik(rawVal);
+      const compactQuery = query.replace(/\s+/g, '');
+
+      const hint = document.getElementById('nikLookupHint');
+      const card = document.getElementById('employeeProfileCard');
+
+      if (!query) {
+        selectedEmployee = null;
+        card.classList.add('hidden');
+        hint.textContent = "Ketik NIK Anda — profil, departemen, dan jadwal shift akan muncul otomatis.";
+        hint.className = "text-xs text-slate-500 mt-1.5";
+        return;
+      }
+
+      // Cari kecocokan persis (baik dengan spasi maupun tanpa spasi seperti TAD0118 -> TAD 0118)
+      const found = employees.find(e => {
+        const eNik = normalizeNik(e.nik);
+        const eCompact = eNik.replace(/\s+/g, '');
+        return eNik === query || eCompact === compactQuery;
+      });
+
+      if (found) {
+        selectedEmployee = found;
+        card.classList.remove('hidden');
+        document.getElementById('profNikBadge').textContent = `NIK: ${found.nik}`;
+        document.getElementById('profName').textContent = found.name;
+        document.getElementById('profPos').textContent = found.pos;
+        document.getElementById('profDept').textContent = found.dept;
+        document.getElementById('profBranch').textContent = found.branch;
+
+        updateDisplayedSchedule();
+
+        hint.textContent = "✅ Data karyawan ditemukan & terhubung otomatis!";
+        hint.className = "text-xs text-emerald-600 font-semibold mt-1.5";
+      } else {
+        selectedEmployee = null;
+        card.classList.add('hidden');
+        hint.textContent = "⏳ Mencari NIK di database NSCMI...";
+        hint.className = "text-xs text-amber-600 font-medium mt-1.5";
+      }
+    }
+
+    function getActiveShiftInfo() {
+      if (!selectedEmployee) return { shift: '-', schedIn: '07:30', schedOut: '16:30' };
+      const override = document.getElementById('shiftOverrideSelect').value;
+      if (override === 'AUTO') {
+        return {
+          shift: selectedEmployee.shift,
+          schedIn: selectedEmployee.schedIn,
+          schedOut: selectedEmployee.schedOut
+        };
+      }
+      const [sName, sIn, sOut] = override.split('|');
+      return { shift: sName, schedIn: sIn, schedOut: sOut };
+    }
+
+    function updateDisplayedSchedule() {
+      if (!selectedEmployee) return;
+      const info = getActiveShiftInfo();
+      const badge = document.getElementById('profShiftBadge');
+      badge.textContent = info.shift;
+
+      if (info.shift === 'SHIFT 2') {
+        badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-300 whitespace-nowrap";
+      } else if (info.shift === 'SHIFT 1') {
+        badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-sky-100 text-sky-800 border border-sky-300 whitespace-nowrap";
+      } else {
+        badge.className = "px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap";
+      }
+
+      document.getElementById('profSchedule').textContent = `${info.schedIn} - ${info.schedOut} WIB`;
+    }
+
+    function clearNikInput() {
+      document.getElementById('nikInput').value = '';
+      document.getElementById('shiftOverrideSelect').value = 'AUTO';
+      handleNikAutoLookup();
+      document.getElementById('nikInput').focus();
+    }
+
+    function selectEmployeeFromMaster(nik) {
+      switchTab('absen');
+      document.getElementById('nikInput').value = nik;
+      handleNikAutoLookup();
+    }
+
+    function setAttendanceType(type) {
+      attendanceType = type;
+      const btnIn = document.getElementById('btnTypeIn');
+      const btnOut = document.getElementById('btnTypeOut');
+      if (type === 'IN') {
+        btnIn.className = "py-2.5 px-3 rounded-xl font-bold text-xs border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition";
+        btnOut.className = "py-2.5 px-3 rounded-xl font-bold text-xs border-2 border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition";
+      } else {
+        btnOut.className = "py-2.5 px-3 rounded-xl font-bold text-xs border-2 border-orange-500 bg-orange-500 text-white shadow-sm transition";
+        btnIn.className = "py-2.5 px-3 rounded-xl font-bold text-xs border-2 border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition";
+      }
+    }
+
+    // =========================================================================
+    // 5. MAPS & GEOLOCATION RADIUS 100M (PT NSCMI CIKARANG)
+    // =========================================================================
+    function initMap() {
+      map = L.map('map').setView([OFFICE_CONFIG.lat, OFFICE_CONFIG.lng], 17);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(map);
+
+      // Pin Pabrik NSCMI Cikarang
+      L.marker([OFFICE_CONFIG.lat, OFFICE_CONFIG.lng])
+        .addTo(map)
+        .bindPopup(`<b>${OFFICE_CONFIG.name}</b><br>Radius Absensi: 100 Meter`)
+        .openPopup();
+
+      // Lingkaran Geofence 100 Meter
+      officeCircle = L.circle([OFFICE_CONFIG.lat, OFFICE_CONFIG.lng], {
+        color: '#2563eb',
+        fillColor: '#3b82f6',
+        fillOpacity: 0.2,
+        radius: OFFICE_CONFIG.radiusMeters
+      }).addTo(map);
+    }
+
+    function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371e3;
+      const toRad = deg => deg * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function updateGpsUI(lat, lng) {
+      currentLat = lat;
+      currentLng = lng;
+      currentDistance = Math.round(calculateDistanceMeters(lat, lng, OFFICE_CONFIG.lat, OFFICE_CONFIG.lng));
+
+      if (userMarker) {
+        userMarker.setLatLng([lat, lng]);
+      } else {
+        userMarker = L.circleMarker([lat, lng], {
+          radius: 8,
+          fillColor: '#10b981',
+          color: '#ffffff',
+          weight: 2,
+          fillOpacity: 1
+        }).addTo(map).bindPopup("Posisi Anda Saat Ini");
+      }
+
+      map.setView([lat, lng], 17);
+
+      const banner = document.getElementById('gpsStatusBanner');
+      const title = document.getElementById('gpsStatusTitle');
+      const distBadge = document.getElementById('gpsDistanceBadge');
+      const coordsText = document.getElementById('gpsCoordsText');
+
+      distBadge.textContent = `${currentDistance} m`;
+      coordsText.textContent = `GPS Anda: ${lat.toFixed(6)}, ${lng.toFixed(6)} | Batas Radius: 100m`;
+
+      if (currentDistance <= OFFICE_CONFIG.radiusMeters) {
+        banner.className = "p-3 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-900 text-xs space-y-1";
+        title.textContent = "✅ Dalam Radius Pabrik NSCMI Cikarang";
+      } else {
+        banner.className = "p-3 rounded-xl border bg-rose-50 border-rose-300 text-rose-900 text-xs space-y-1";
+        title.textContent = "❌ Di Luar Radius 100m (Tidak Dapat Absen)";
+      }
+    }
+
+    function refreshGPS() {
+      if (document.getElementById('chkSimulateGps').checked) {
+        updateGpsUI(OFFICE_CONFIG.lat + 0.0001, OFFICE_CONFIG.lng + 0.0001);
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        document.getElementById('gpsStatusTitle').textContent = "⚠️ Browser tidak mendukung GPS.";
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        pos => updateGpsUI(pos.coords.latitude, pos.coords.longitude),
+        err => {
+          document.getElementById('gpsStatusBanner').className = "p-3 rounded-xl border bg-amber-50 border-amber-300 text-amber-900 text-xs space-y-1";
+          document.getElementById('gpsStatusTitle').textContent = "⚠️ Gagal membaca GPS (Aktifkan izin lokasi / gunakan Mode Uji Coba)";
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    function toggleSimulateGps() {
+      refreshGPS();
+    }
+
+    // =========================================================================
+    // 6. KAMERA SELFIE & WATERMARK BUKTI ABSENSI
+    // =========================================================================
+    async function startSelfieCamera() {
+      const video = document.getElementById('selfieVideo');
+      const placeholder = document.getElementById('cameraPlaceholder');
+      try {
+        if (selfieStream) {
+          selfieStream.getTracks().forEach(t => t.stop());
+        }
+        selfieStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = selfieStream;
+        video.classList.remove('hidden');
+        placeholder.classList.add('hidden');
+      } catch (err) {
+        placeholder.innerHTML = `<div class="text-rose-400 font-semibold">Kamera tidak tersedia / izin ditolak</div>`;
+      }
+    }
+
+    function captureSelfie() {
+      const video = document.getElementById('selfieVideo');
+      const canvas = document.getElementById('selfieCanvas');
+      const preview = document.getElementById('selfiePreview');
+
+      if (!video.srcObject) {
+        alert("Aktifkan izin kamera terlebih dahulu.");
+        return;
+      }
+
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+
+      // Mirror horizontal agar natural
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
+      ctx.restore();
+
+      // Tambahkan Watermark Timestamp, NIK, dan Lokasi
+      const nowStr = new Date().toLocaleString('id-ID');
+      const nikLabel = selectedEmployee ? `${selectedEmployee.nik} - ${selectedEmployee.name}` : 'NIK BELUM DIINPUT';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.fillRect(0, canvas.height - 54, canvas.width, 54);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 13px Inter, sans-serif';
+      ctx.fillText(`PT NSCMI CIKARANG | ${nikLabel}`, 12, canvas.height - 32);
+      ctx.font = '11px Inter, sans-serif';
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillText(`${nowStr} | Jarak GPS: ${currentDistance !== null ? currentDistance + 'm' : 'N/A'}`, 12, canvas.height - 13);
+
+      capturedPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.78);
+      preview.src = capturedPhotoDataUrl;
+      preview.classList.remove('hidden');
+      video.classList.add('hidden');
+      document.getElementById('btnCapture').classList.add('hidden');
+      document.getElementById('btnRetake').classList.remove('hidden');
+    }
+
+    function retakeSelfie() {
+      capturedPhotoDataUrl = null;
+      document.getElementById('selfiePreview').classList.add('hidden');
+      document.getElementById('selfieVideo').classList.remove('hidden');
+      document.getElementById('btnCapture').classList.remove('hidden');
+      document.getElementById('btnRetake').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 7. QR / BARCODE SCANNER (OPSIONAL SELAIN INPUT NIK)
+    // =========================================================================
+    async function toggleQrScanner() {
+      const box = document.getElementById('qrScannerBox');
+      if (!box.classList.contains('hidden')) {
+        stopQrScanner();
+        return;
+      }
+      box.classList.remove('hidden');
+      const video = document.getElementById('qrVideo');
+      try {
+        qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = qrStream;
+        video.play();
+        requestAnimationFrame(scanQrFrame);
+      } catch (e) {
+        alert("Tidak dapat mengakses kamera belakang untuk scan QR.");
+        stopQrScanner();
+      }
+    }
+
+    function stopQrScanner() {
+      document.getElementById('qrScannerBox').classList.add('hidden');
+      if (qrStream) {
+        qrStream.getTracks().forEach(t => t.stop());
+        qrStream = null;
+      }
+    }
+
+    function scanQrFrame() {
+      const video = document.getElementById('qrVideo');
+      const canvas = document.getElementById('qrCanvas');
+      if (!qrStream) return;
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.height = video.videoHeight;
+        canvas.width = video.videoWidth;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imgData.data, imgData.width, imgData.height);
+        if (code && code.data) {
+          document.getElementById('nikInput').value = code.data.trim();
+          handleNikAutoLookup();
+          stopQrScanner();
+          return;
+        }
+      }
+      requestAnimationFrame(scanQrFrame);
+    }
+
+    // =========================================================================
+    // 8. VALIDASI & SIMPAN ABSENSI
+    // =========================================================================
+    function evaluateAttendanceStatus(type, schedIn, schedOut, nowDate) {
+      const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+      const [inH, inM] = schedIn.split(':').map(Number);
+      const [outH, outM] = schedOut.split(':').map(Number);
+      const inMins = inH * 60 + inM;
+      const outMins = outH * 60 + outM;
+
+      if (type === 'IN') {
+        // Toleransi khusus Shift 2 malam (19:30 -> mulai absen dari sore hari)
+        if (inMins >= 18 * 60 && nowMins < 12 * 60) {
+          return 'Terlambat (Shift Malam)';
+        }
+        return nowMins <= inMins ? 'Tepat Waktu' : `Terlambat (${nowMins - inMins} mnt)`;
+      } else {
+        // Check Out
+        if (outMins < inMins) {
+          // Lintas tengah malam (contoh SHIFT 2 pulang 04:30)
+          if (nowMins >= outMins && nowMins < 12 * 60) return 'Pulang Sesuai Jadwal';
+          return 'Pulang Awal';
+        }
+        return nowMins >= outMins ? 'Pulang Sesuai Jadwal' : 'Pulang Awal';
+      }
+    }
+
+    function submitAttendance() {
+      const feedback = document.getElementById('submitFeedback');
+
+      if (!selectedEmployee) {
+        feedback.textContent = "❌ Harap masukkan NIK karyawan yang valid terlebih dahulu!";
+        feedback.className = "text-xs text-center mt-2 font-bold text-rose-600";
+        document.getElementById('nikInput').focus();
+        return;
+      }
+
+      if (currentDistance === null || currentDistance > OFFICE_CONFIG.radiusMeters) {
+        feedback.textContent = `❌ Lokasi Anda (${currentDistance ?? '?'}m) di luar radius 100m PT NSCMI Cikarang!`;
+        feedback.className = "text-xs text-center mt-2 font-bold text-rose-600";
+        return;
+      }
+
+      if (!capturedPhotoDataUrl) {
+        feedback.textContent = "❌ Harap ambil foto selfie bukti kehadiran terlebih dahulu!";
+        feedback.className = "text-xs text-center mt-2 font-bold text-rose-600";
+        return;
+      }
+
+      const now = new Date();
+      const shiftInfo = getActiveShiftInfo();
+      const statusText = evaluateAttendanceStatus(attendanceType, shiftInfo.schedIn, shiftInfo.schedOut, now);
+
+      const record = {
+        id: 'LOG-' + Date.now(),
+        timestamp: now.toISOString(),
+        dateStr: now.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }),
+        timeStr: now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        nik: selectedEmployee.nik,
+        name: selectedEmployee.name,
+        dept: selectedEmployee.dept,
+        pos: selectedEmployee.pos,
+        shift: shiftInfo.shift,
+        schedule: `${shiftInfo.schedIn}-${shiftInfo.schedOut}`,
+        type: attendanceType === 'IN' ? 'CHECK IN' : 'CHECK OUT',
+        status: statusText,
+        distance: currentDistance,
+        coords: `${currentLat.toFixed(6)}, ${currentLng.toFixed(6)}`,
+        photo: capturedPhotoDataUrl
+      };
+
+      logs.unshift(record);
+      localStorage.setItem('nscmi_attendance_logs_v2', JSON.stringify(logs));
+      updateBadges();
+      renderLogs();
+
+      feedback.textContent = `✅ Absensi ${record.type} berhasil disimpan untuk ${record.name} (${record.timeStr})!`;
+      feedback.className = "text-xs text-center mt-2 font-bold text-emerald-600";
+
+      // Reset foto untuk karyawan berikutnya
+      retakeSelfie();
+    }
+
+    // =========================================================================
+    // 9. RENDER TABEL RIWAYAT, MASTER KARYAWAN & EKSPOR/IMPOR CSV
+    // =========================================================================
+    function renderLogs() {
+      const tbody = document.getElementById('logsTableBody');
+      const q = (document.getElementById('filterLogInput')?.value || '').toLowerCase();
+
+      const filtered = logs.filter(l =>
+        l.nik.toLowerCase().includes(q) ||
+        l.name.toLowerCase().includes(q) ||
+        l.dept.toLowerCase().includes(q) ||
+        l.shift.toLowerCase().includes(q)
+      );
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-slate-400">Belum ada data absensi terekam.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(l => `
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 whitespace-nowrap">
+            <div class="font-bold text-slate-800">${l.timeStr}</div>
+            <div class="text-[11px] text-slate-400">${l.dateStr}</div>
+          </td>
+          <td class="p-3 font-mono font-bold text-blue-700 whitespace-nowrap">${l.nik}</td>
+          <td class="p-3 font-bold text-slate-900">${l.name}</td>
+          <td class="p-3 text-slate-600">${l.dept}</td>
+          <td class="p-3 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded bg-slate-100 font-bold text-slate-700">${l.shift}</span>
+            <span class="text-[11px] text-slate-400 block">${l.schedule}</span>
+          </td>
+          <td class="p-3 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded-full font-bold text-[11px] ${l.type === 'CHECK IN' ? 'bg-blue-100 text-blue-800' : 'bg-orange-100 text-orange-800'}">
+              ${l.type}
+            </span>
+          </td>
+          <td class="p-3 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded-full font-bold text-[11px] ${l.status.includes('Terlambat') || l.status.includes('Awal') ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}">
+              ${l.status}
+            </span>
+          </td>
+          <td class="p-3 font-mono text-emerald-700 font-bold whitespace-nowrap">${l.distance} m</td>
+          <td class="p-3">
+            <a href="${l.photo}" target="_blank" title="Klik untuk perbesar foto">
+              <img src="${l.photo}" class="w-12 h-9 object-cover rounded border border-slate-300" />
+            </a>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function exportLogsCSV() {
+      if (logs.length === 0) {
+        alert("Belum ada data absensi untuk diekspor.");
+        return;
+      }
+      const headers = ["Tanggal", "Jam", "NIK", "Nama Lengkap", "Departemen", "Jabatan", "Shift", "Jadwal", "Tipe", "Status", "Jarak GPS (m)", "Koordinat"];
+      const rows = logs.map(l => [
+        l.dateStr, l.timeStr, l.nik, `"${l.name}"`, `"${l.dept}"`, `"${l.pos}"`,
+        l.shift, l.schedule, l.type, `"${l.status}"`, l.distance, `"${l.coords}"`
+      ]);
+      const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+      const link = document.createElement("a");
+      link.setAttribute("href", encodeURI(csvContent));
+      link.setAttribute("download", `Absensi_NSCMI_Cikarang_${new Date().toISOString().slice(0,10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    function clearAllLogs() {
+      if (confirm("Hapus seluruh riwayat absensi di browser ini?")) {
+        logs = [];
+        localStorage.removeItem('nscmi_attendance_logs_v2');
+        updateBadges();
+        renderLogs();
+      }
+    }
+
+    function renderMasterTable() {
+      const tbody = document.getElementById('masterTableBody');
+      const q = (document.getElementById('searchMasterInput')?.value || '').toLowerCase();
+
+      const filtered = employees.filter(e =>
+        e.nik.toLowerCase().includes(q) ||
+        e.name.toLowerCase().includes(q) ||
+        e.dept.toLowerCase().includes(q) ||
+        e.shift.toLowerCase().includes(q)
+      );
+
+      tbody.innerHTML = filtered.map(e => `
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-blue-700 whitespace-nowrap">${e.nik}</td>
+          <td class="p-3 font-bold text-slate-900">${e.name}</td>
+          <td class="p-3 text-slate-600">${e.dept}</td>
+          <td class="p-3 text-slate-600">${e.pos}</td>
+          <td class="p-3 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded font-bold text-[11px] ${e.shift === 'SHIFT 2' ? 'bg-indigo-100 text-indigo-800' : e.shift === 'SHIFT 1' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}">
+              ${e.shift}
+            </span>
+          </td>
+          <td class="p-3 font-mono text-slate-700 whitespace-nowrap">${e.schedIn} - ${e.schedOut}</td>
+          <td class="p-3 whitespace-nowrap">
+            <button onclick="selectEmployeeFromMaster('${e.nik}')" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white rounded-lg font-semibold transition">
+              Pilih NIK
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function handleCsvUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const lines = e.target.result.split(/\r?\n/).filter(l => l.trim());
+        const updated = [];
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split(',').map(c => c.replace(/^"|"$/g, '').trim());
+          if (cols[0] && cols[1]) {
+            updated.push({
+              nik: cols[0],
+              name: cols[1],
+              shift: cols[2] || 'NON SHIFT',
+              schedIn: cols[3] || '07:30',
+              schedOut: cols[4] || '16:30',
+              dept: cols[5] || '-',
+              pos: cols[6] || '-',
+              branch: cols[7] || 'PT NIPPON STEEL CHEMICAL AND MATERIAL INDONESIA'
+            });
+          }
+        }
+        if (updated.length > 0) {
+          employees = updated;
+          localStorage.setItem('nscmi_employees_v2', JSON.stringify(employees));
+          populateDatalist();
+          updateBadges();
+          renderMasterTable();
+          alert(`Berhasil memperbarui ${employees.length} data master karyawan!`);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function switchTab(tabName) {
+      ['absen', 'riwayat', 'master'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.add('hidden');
+        document.getElementById(`nav-${t}`).classList.remove('active');
+        document.getElementById(`nav-${t}`).classList.add('text-slate-300');
+      });
+      document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+      document.getElementById(`nav-${tabName}`).classList.add('active');
+      document.getElementById(`nav-${tabName}`).classList.remove('text-slate-300');
+
+      if (tabName === 'absen' && map) {
+        setTimeout(() => map.invalidateSize(), 150);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
